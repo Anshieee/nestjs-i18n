@@ -2,6 +2,7 @@ import path from 'node:path';
 
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import { BehaviorSubject } from 'rxjs';
 
 import { I18N_LOADERS } from '../src/i18n.constants';
 import { I18nModule } from '../src/i18n.module';
@@ -80,6 +81,35 @@ describe('i18n module', () => {
     expect(module.unsubscribe.next).toHaveBeenCalledTimes(1);
     expect(module.unsubscribe.complete).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['forRoot', 'forRootAsync'])(
+    'releases observable loader subscriptions when a %s module closes',
+    async (registration) => {
+      const languages = new BehaviorSubject(['en']);
+      const translations = new BehaviorSubject<I18nTranslation>({ en: { hello: 'Hello' } });
+      const loader: I18nLoader = {
+        languages: async () => languages,
+        load: async () => translations,
+      };
+      const options = { fallbackLanguage: 'en', loaders: [loader] };
+      const module = await Test.createTestingModule({
+        imports: [
+          registration === 'forRoot'
+            ? I18nModule.forRoot(options)
+            : I18nModule.forRootAsync({ useFactory: () => options }),
+        ],
+      }).compile();
+      try {
+        await module.init();
+        expect(languages.observed).toBe(true);
+        expect(translations.observed).toBe(true);
+      } finally {
+        await module.close();
+      }
+      expect(languages.observed).toBe(false);
+      expect(translations.observed).toBe(false);
+    },
+  );
 
   it('logs the underlying error message when a loader fails', async () => {
     const errorSpy = jest.spyOn(logger, 'error').mockImplementation();

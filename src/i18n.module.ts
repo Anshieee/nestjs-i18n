@@ -15,7 +15,7 @@ import {
   ValueProvider,
 } from '@nestjs/common';
 import { APP_INTERCEPTOR, HttpAdapterHost } from '@nestjs/core';
-import { BehaviorSubject, Observable, Subject, switchMap, takeUntil } from 'rxjs';
+import { BehaviorSubject, Observable, Subject, Subscription, switchMap, takeUntil } from 'rxjs';
 import format from 'string-format';
 
 import { getI18nResolverOptionsToken } from './decorators';
@@ -62,6 +62,13 @@ const defaultOptions: Partial<I18nOptions> = {
   throwOnMissingKey: false,
   loader: I18nJsonLoader,
 };
+
+// Keep upstream loader subscriptions scoped to the Nest module that created them.
+class LoaderSubscriptions extends Subscription implements OnModuleDestroy {
+  onModuleDestroy() {
+    this.unsubscribe();
+  }
+}
 
 @Global()
 @Module({})
@@ -296,6 +303,7 @@ export class I18nModule implements OnModuleInit, OnModuleDestroy, NestModule {
       module: I18nModule,
       providers: [
         { provide: Logger, useValue: logger },
+        LoaderSubscriptions,
         {
           provide: APP_INTERCEPTOR,
           useClass: I18nLanguageInterceptor,
@@ -355,6 +363,7 @@ export class I18nModule implements OnModuleInit, OnModuleDestroy, NestModule {
       imports: options.imports || [],
       providers: [
         { provide: Logger, useValue: logger },
+        LoaderSubscriptions,
         {
           provide: APP_INTERCEPTOR,
           useClass: I18nLanguageInterceptor,
@@ -458,6 +467,7 @@ export class I18nModule implements OnModuleInit, OnModuleDestroy, NestModule {
       provide,
       useFactory: async (
         loaders: I18nLoader[],
+        subscriptions: LoaderSubscriptions,
         injectedSubject?: BehaviorSubject<T>,
       ): Promise<Observable<T>> => {
         const streamSubject = injectedSubject ?? subject;
@@ -467,7 +477,7 @@ export class I18nModule implements OnModuleInit, OnModuleDestroy, NestModule {
         try {
           const value = await processLoaders(loaders);
           if (value instanceof Observable) {
-            value.subscribe(streamSubject);
+            subscriptions.add(value.subscribe(streamSubject));
           } else {
             streamSubject.next(value);
           }
@@ -476,7 +486,9 @@ export class I18nModule implements OnModuleInit, OnModuleDestroy, NestModule {
         }
         return streamSubject.asObservable();
       },
-      inject: subjectToken ? [I18N_LOADERS, subjectToken] : [I18N_LOADERS],
+      inject: subjectToken
+        ? [I18N_LOADERS, LoaderSubscriptions, subjectToken]
+        : [I18N_LOADERS, LoaderSubscriptions],
     };
   }
 
